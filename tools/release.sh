@@ -16,6 +16,7 @@ fi
 node native/tbw-mdrive-d/mdrived.js --test
 node native/tbw-mdrive-d/test/test_service.js
 node tests/app/test_model.js
+python3 pc/test/test_pc.py
 python3 kit/tools/build.py --hmi ID8 tbw_mdrive
 node tests/app/preview.js
 node tests/app/test_start.js
@@ -25,4 +26,14 @@ v=$(node -p "require('./native/tbw-mdrive-d/component.json').version")
 a=$(node -p "require('./apps/tbw_mdrive/app.json').version")
 node "$MGU_STORE/deploy/hu" artifact native/tbw-mdrive-d --out dist
 node tools/catalog.js "$REPO" "dist/tbw_mdrive@$a.tgz" "dist/tbw-mdrive-d@$v.tgz"
+# the PC tool: one folder to unzip and run (pc/README.txt)
+python3 - <<'PY'
+import zipfile
+z = zipfile.ZipFile('dist/TBW-MSetup-PC.zip', 'w', zipfile.ZIP_DEFLATED)
+for src, name in (('pc/tbw_msetup_pc.py', 'tbw_msetup_pc.py'), ('pc/run.bat', 'run.bat'), ('pc/README.txt', 'README.txt'),
+                  ('pc/tbw-ask.js', 'tbw-ask.js'), ('native/tbw-mdrive-d/mdrived.js', 'mdrived.js')):
+    z.write(src, 'TBW-MSetup-PC/' + name)
+z.close()
+print('dist/TBW-MSetup-PC.zip')
+PY
 echo "release.sh: upload every file of dist/release/ to the GitHub release tagged \"catalog\" of $REPO"

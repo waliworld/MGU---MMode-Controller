@@ -45,6 +45,13 @@ the gearbox's Drivelogic and the M Mode have their own buttons on the console an
    it is not in this repository and not redistributed.
 3. Add this repository as a source and pick **Releases**; install **M Setup**. Restart the head unit.
 
+## From a laptop (Windows)
+
+`pc/` is a small window that does the steps below over SSH, so nobody types commands: test the connection, scan
+the car, show / save / remove a test command, ask for M1 / M2 / Off, and save a report folder. It needs Python 3
+and the OpenSSH client; `tools/release.sh` packs it as `dist/TBW-MSetup-PC.zip` (unzip, double-click `run.bat`).
+Its **Scan car** works without the service installed and on iDrive 7. See `pc/README.txt`.
+
 ## Finding the command
 
 What MGU Styles has learned about the M setup messages on iDrive 7, and what is still unknown, is in
