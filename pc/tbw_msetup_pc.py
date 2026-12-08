@@ -18,6 +18,7 @@ What it does:
   M1 / M2 / Off     asks the service for a setup, as the page's buttons do. The service decides: it sends only what
                     this car's profile holds, a test profile only while the car stands, and reports what the car said.
   Record M buttons  turns the service's recording on and shows what the car sent.
+  iDrive 7 messages the M Setup messages the iDrive 7 app kept (it logs every one the car sends).
 
 Nothing here talks to the car by itself: every request goes through the service's own checks.
 """
@@ -38,6 +39,8 @@ SERVICE = os.environ.get('TBW_TEST_SERVICE', '/var/opt/tbw-mdrive-d/current/mdri
 PROFILE = os.environ.get('TBW_TEST_PROFILE', '/var/opt/tbw-mdrive/profile.json')
 CATALOG = os.environ.get('TBW_TEST_CATALOG', '/etc/oap/someip/someip-interfaces.json')
 EVENTS = os.environ.get('TBW_TEST_EVENTS', '/var/opt/tbw-mdrive/events.log')
+# where the iDrive 7 app's data folder may be (it keeps every M Setup message the car sent in mdrive-messages.log)
+FIND_ROOTS = os.environ.get('TBW_TEST_ROOTS', '/var /data /opt /home /mnt')
 TMP_TOOL = '/tmp/tbw-mdrived.js'
 TMP_ASK = '/tmp/tbw-ask.js'
 
@@ -243,6 +246,16 @@ class Actions:
         self.report('activate-%s.json' % setup, json.dumps(r, indent=1))
         return ('OK: ' if r.get('ok') else 'NOT done: ') + str(r.get('text', r.get('code', '')))
 
+    def messages7(self):
+        code, out, _ = self._remote('iDrive 7: the M Setup messages the app kept',
+            'n=0; for f in $(find %s -name mdrive-messages.log 2>/dev/null | head -n 3); do n=1; echo == $f; tail -n 80 $f; done; [ $n = 1 ] || echo none' % FIND_ROOTS, timeout=90)
+        if code != 0:
+            return 'Could not look for the messages.'
+        self.report('id7-messages.txt', out)
+        if out.strip() == 'none':
+            return 'No messages kept yet: install M Setup (iDrive 7), open it once, then change the M setup on the car.'
+        return 'Saved in the report folder: send it, it shows how this car names M1 / M2.'
+
     def record(self):
         r = self._ask('Record what the car sends on M Drive', 'discovery on')
         if not r or not r.get('ok'):
@@ -333,7 +346,7 @@ def main():
     SEND = ('This asks the car for %s through the M Setup service.\n\nAn M setup can switch the stability control off. '
             'Only with the car parked, in P, and nobody near it.\n\nContinue?')
     rows = (
-        ('Check (reads only)', (('Test connection', do('test')), ('Scan car', do('scan')), ('Service status', do('status')), ('Record M buttons', do('record')))),
+        ('Check (reads only)', (('Test connection', do('test')), ('Scan car', do('scan')), ('Service status', do('status')), ('Record M buttons', do('record')), ('iDrive 7 messages', do('messages7')))),
         ('Send test', (('Show test command', do('propose')),
                        ('Save test command', do('propose', 'This saves a test command as this car\'s profile.\n\nIt has NOT been seen to work on a car. '
                                                 'The service sends it only while the car stands.\n\nSave it?', True)),
@@ -344,7 +357,7 @@ def main():
         f = ttk.LabelFrame(root, text=title)
         f.pack(fill='x', padx=10, pady=4)
         for text, cmd in items:
-            b = ttk.Button(f, text=text, command=cmd, width=20)
+            b = ttk.Button(f, text=text, command=cmd, width=18)
             b.pack(side='left', padx=6, pady=6)
             buttons.append(b)
 

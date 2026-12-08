@@ -10,7 +10,7 @@ cat = os.path.join(d, 'someip-interfaces.json')
 car_env = {'TBW_MDRIVE_DATA': d, 'TBW_MDRIVE_CTL': os.path.join(d, 'ctl.sock'), 'TBW_MDRIVE_CATALOG': cat,
            'TBW_HMICTL': os.path.join(ROOT, 'native', 'tbw-mdrive-d', 'test', 'fake_hmictl.js'), 'FAKE_CAR': 'ok', 'FAKE_SPEED': '0000'}
 os.environ.update({'TBW_TEST_SERVICE': svc, 'TBW_TEST_PROFILE': os.path.join(d, 'profile.json'), 'TBW_TEST_CATALOG': cat,
-                   'TBW_TEST_EVENTS': os.path.join(d, 'events.log')})
+                   'TBW_TEST_EVENTS': os.path.join(d, 'events.log'), 'TBW_TEST_ROOTS': d})
 sys.path.insert(0, os.path.join(ROOT, 'pc'))
 import tbw_msetup_pc as pc
 
@@ -51,6 +51,11 @@ try:
     assert act.activate('off').startswith('OK')
     assert act.record().startswith('Recording is on')
     assert act.remove().startswith('Profile removed') and not os.path.exists(os.environ['TBW_TEST_PROFILE'])
+    # iDrive 7: the messages the app kept, wherever its data folder is
+    os.makedirs(os.path.join(d, 'oap_7', 'data'))
+    assert act.messages7().startswith('No messages kept yet')
+    open(os.path.join(d, 'oap_7', 'data', 'mdrive-messages.log'), 'w').write('2026-12-08T00:00:00Z {"controlDisplayCID":"M1_AKTIV"}\n')
+    assert act.messages7().startswith('Saved') and 'M1_AKTIV' in open(os.path.join(act.folder, 'id7-messages.txt')).read()
     # unreachable: said in plain words, nothing thrown
     os.environ['FAKE_SSH_DOWN'] = '1'
     assert act.test() == 'Not connected.' and any('Cannot reach the head unit' in l for l in log)

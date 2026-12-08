@@ -18,6 +18,7 @@ Buttons
                       service and on iDrive 7. Saves a report folder on this PC: send that folder.
   Service status      what the M Setup service reports (iDrive 8, service installed).
   Record M buttons    records what the car sends when M buttons are pressed.
+  iDrive 7 messages   the M Setup messages the iDrive 7 app kept: how this car names M1 / M2.
   Show test command   what a send test would use. Sends nothing.
   Save test command   saves it as this car's profile. NOT tested on a car. Sent only while the car stands.
   Remove profile      undoes that.

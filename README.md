@@ -1,6 +1,6 @@
 # TBW M Setup (BETA)
 
-M1 / M2 from the iDrive 8 screen, for M cars whose steering wheel buttons are damaged. An app for the
+M1 / M2 from the iDrive 7 or 8 screen, for M cars whose steering wheel buttons are damaged. An app for the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store) by Waliworld.
 
 ![The page](docs/screen.png)
@@ -14,11 +14,29 @@ M1 / M2 from the iDrive 8 screen, for M cars whose steering wheel buttons are da
 
 | Part | Id | What it does |
 |---|---|---|
-| App | `tbw_mdrive` | One page: the M setup the car reports (none / M1 / M2) and three buttons, M1, M2, Off. A button is pressed twice (the second press within 5 s confirms). Drawn through `mgu-render`. iDrive 8 only. |
-| Service | `tbw-mdrive-d` | Root tool. Reads the car's M setup, sends this car's command when the app asks, then waits 4 s for the car to report the setup and says whether it did. |
+| App, iDrive 8 | `tbw_mdrive8` | One page: the M setup the car reports (none / M1 / M2) and three buttons, M1, M2, Off. A button is pressed twice (the second press within 5 s confirms). Drawn through `mgu-render`. |
+| Service, iDrive 8 | `tbw-mdrive-d` | Root tool. Reads the car's M setup, sends this car's command when the app asks, then waits 4 s for the car to report the setup and says whether it did. |
+| App, iDrive 7 | `tbw_mdrive` | The same page, reading the car itself through BMW's app framework (no service, no root). It shows the M setup once the car has changed it, and keeps every M Setup message the car sends. **Its buttons are off: nothing can be sent on iDrive 7 yet.** |
+| PC tool | `pc/` | A window for a laptop that runs the checks and the send test over SSH. |
 
 The page always shows what the car reports, never what was asked for: a command the car ignores reads as
 "sent, but the car did not report M1".
+
+## iDrive 7
+
+The service cannot run on iDrive 7: it speaks through IterioDev's `hmictl`, which exists for iDrive 8 only. So the
+iDrive 7 app reads `de.bmw.infotainment.misc.MDrive` / `controlDisplayMSystems` itself (the message MGU Styles reads
+on a G80 M3). What it does with it is **not car-tested**:
+
+- The car sends that message only when an M setup changes, so the page says "waiting" until then.
+- M1 / M2 is read from the M button action in it (`M1_AKTIV`, `M1_NICHT_AKTIV`, `M2_AKTIV`, `M2_NICHT_AKTIV`), a
+  fact from a G82's frames that nobody has confirmed on iDrive 7. Every message is kept whole in the app's data
+  folder (`mdrive-messages.log`; the PC tool's "iDrive 7 messages" fetches it) so the first car settles it.
+- Sending needs a setter or a method in the unit's interface catalog (the PC tool's "Scan car"). Until one is
+  found the buttons stay off.
+
+The Store leaves an interface out of the app when an iDrive 7 unit does not have it, so the app installs on a car
+without M Drive and says the car has no M Drive service.
 
 ## Why not a CAN frame
 

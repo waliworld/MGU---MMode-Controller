@@ -18,6 +18,9 @@ node native/tbw-mdrive-d/test/test_service.js
 node tests/app/test_model.js
 python3 pc/test/test_pc.py
 python3 kit/tools/build.py --hmi ID8 tbw_mdrive
+python3 kit/tools/build.py tbw_mdrive
+node tests/app/test_car7.js
+PREVIEW_HMI=ID7 node tests/app/preview.js
 node tests/app/preview.js
 node tests/app/test_start.js
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}
@@ -25,7 +28,7 @@ export SOURCE_DATE_EPOCH
 v=$(node -p "require('./native/tbw-mdrive-d/component.json').version")
 a=$(node -p "require('./apps/tbw_mdrive/app.json').version")
 node "$MGU_STORE/deploy/hu" artifact native/tbw-mdrive-d --out dist
-node tools/catalog.js "$REPO" "dist/tbw_mdrive@$a.tgz" "dist/tbw-mdrive-d@$v.tgz"
+node tools/catalog.js "$REPO" "dist/tbw_mdrive8@$a.tgz" "dist/tbw-mdrive-d@$v.tgz" "dist/tbw_mdrive@$a.tgz"
 # the PC tool: one folder to unzip and run (pc/README.txt)
 python3 - <<'PY'
 import zipfile
