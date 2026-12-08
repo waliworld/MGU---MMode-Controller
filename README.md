@@ -47,6 +47,9 @@ the gearbox's Drivelogic and the M Mode have their own buttons on the console an
 
 ## Finding the command
 
+What MGU Styles has learned about the M setup messages on iDrive 7, and what is still unknown, is in
+[docs/MGU-STYLES-M-BUTTON-NOTES.md](docs/MGU-STYLES-M-BUTTON-NOTES.md).
+
 Do this on a car with **working** M buttons first (parked, engine running, wheels on the ground, nobody near it).
 
 1. Record what the service tells the head unit. Over SSH as root:
