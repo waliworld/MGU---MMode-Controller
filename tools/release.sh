@@ -16,11 +16,16 @@ fi
 node native/tbw-mdrive-d/mdrived.js --test
 node native/tbw-mdrive-d/test/test_service.js
 node tests/app/test_model.js
+node tests/app/test_details.js
+node kit/tools/test_qr.js
+node kit/tools/test_qr_big.js
 python3 pc/test/test_pc.py
 python3 kit/tools/build.py --hmi ID8 tbw_mdrive
 python3 kit/tools/build.py tbw_mdrive
 node tests/app/test_car7.js
 PREVIEW_HMI=ID7 node tests/app/preview.js
+# the Details page's code read back off the pictures (needs: pip install zxing-cpp pillow)
+if python3 -c 'import zxingcpp, PIL' 2>/dev/null; then python3 tests/app/decode_qr.py; else echo 'release.sh: zxing-cpp not installed: the Details codes were not read back'; fi
 node tests/app/preview.js
 node tests/app/test_start.js
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}

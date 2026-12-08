@@ -10,6 +10,10 @@
  *
  * iDrive 7 has no such service (it needs an iDrive 8 program): there the app reads the M setup itself (car7.js) and
  * cannot ask for one yet.
+ *
+ * Details tab (details.js): what the app knows about this car - the link, the M setup frames or messages, what the
+ * head unit's interface catalog lists for M Drive - as text and as a QR code, for support without a computer.
+ * The catalog is read when the tab is first opened and on Refresh (it is a large file).
  */
 const net = require('net');
 const mgu = require('./kit/mgu');
@@ -18,13 +22,18 @@ const { view } = require('./model');
 const { makeScreen, W, H } = require('./screen');
 const { ID8 } = require('./kit/display');
 const car7 = require('./car7');
+const details = require('./details');
+const os = require('os');
 
 const CTL = process.env.TBW_MDRIVE_CTL || '/run/tbw-mdrive/ctl.sock';
+const CATALOG = process.env.TBW_MDRIVE_CATALOG || '/etc/oap/someip/someip-interfaces.json';
 
 mgu.run({
     async start(ctx) {
         const { ui, log } = ctx;
         let sock = null, conn = false, status = null, dirty = true, buf = '', seq = 0;
+        let tab = 0, catalog = null, loading = false, events = [];
+        const pending = {};              // service requests waiting for their result: id -> fn(result)
         const touch = () => { dirty = true; };
 
         function connect() {
@@ -38,6 +47,7 @@ mgu.run({
                     try { m = JSON.parse(buf.slice(0, n)); } catch (e) { /* not ours */ }
                     buf = buf.slice(n + 1);
                     if (m && m.type === 'status') { status = m.status; touch(); }
+                    else if (m && m.type === 'result' && pending[m.id]) { const fn = pending[m.id]; delete pending[m.id]; fn(m); }
                 }
             });
             s.on('error', () => {});
@@ -48,6 +58,31 @@ mgu.run({
                 setTimeout(connect, 2000);
             });
         }
+        /** a request to the service; fn(result) when it answers */
+        const request = (req, fn) => {
+            if (!sock || !conn) return false;
+            const id = ++seq;
+            if (fn) pending[id] = fn;
+            try { sock.write(JSON.stringify(Object.assign({ id: id }, req)) + '\n'); return true; } catch (e) { delete pending[id]; log.warn('service write: ' + e.message); return false; }
+        };
+        /** Details: read the catalog again, and (iDrive 8) the changes the service recorded */
+        function refresh() {
+            if (loading) return;
+            loading = true; touch();
+            details.readCatalog(CATALOG, (c) => {
+                catalog = c; loading = false;
+                log.info('catalog: ' + (c.error || c.found.map((i) => i.name + ' w=' + i.writable.length + ' m=' + i.methods.length).join('; ')));
+                touch();
+            });
+            request({ op: 'events' }, (r) => { if (r.ok && Array.isArray(r.events)) { events = r.events; touch(); } });
+        }
+        const record = (on) => request({ op: 'discovery', on: !!on }, () => setTimeout(refresh, 300));
+        if (ctx.onTab) ctx.onTab((i) => {
+            if (i !== 0 && i !== 1) return;
+            tab = i;
+            if (i === 1 && !catalog) refresh();
+            touch();
+        });
         const ask = (setup) => {
             if (!sock || !conn) return;
             log.info('asked for ' + setup);
@@ -63,8 +98,15 @@ mgu.run({
         G.onConfirm(touch);
         if (ctx.onLayout) ctx.onLayout(touch);
 
-        const screen = makeScreen({ theme: () => ctx.theme(), ask: (k) => (direct ? direct.ask(k).then(touch) : ask(k)), touch: touch });
-        const draw = (cv) => screen.draw(cv, direct ? view(true, direct.status()) : view(conn, status));
+        const screen = makeScreen({ theme: () => ctx.theme(), ask: (k) => (direct ? direct.ask(k).then(touch) : ask(k)), touch: touch,
+            refresh: refresh, record: record });
+        const draw = (cv) => {
+            if (tab === 0) return screen.draw(cv, direct ? view(true, direct.status()) : view(conn, status));
+            const st = direct ? direct.status() : conn ? status : null;
+            const r = details.report({ hu: ID8 ? 'ID8' : 'ID7', app: ctx.spec.version, os: os.release(), st: st, catalog: catalog,
+                events: direct ? [] : events, messages: direct ? st.recent : [] });
+            screen.details(cv, { lines: r.lines, text: r.text, loading: loading, recording: direct ? null : !!(status && status.discovery) });
+        };
 
         let last = null, lastT = 0;
         ctx.loop('VIEW', 10, () => {

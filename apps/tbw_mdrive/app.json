@@ -7,7 +7,7 @@
     "description": "M1 / M2 from the screen, for M cars whose steering wheel buttons are damaged. Shows the M setup the car reports and asks the car for M1, M2 or off through the TBW M Setup service. By TunedByWali / TBW Performance. Needs the tbw-mdrive-d tool and the GPU renderer (mgu-render).",
     "signals": {}
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "vendor": "TBW Performance",
   "loggingId": "TBWM",

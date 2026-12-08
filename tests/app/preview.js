@@ -47,4 +47,32 @@ for (const name of Object.keys(STATES)) {
     fs.writeFileSync(path.join(out, name + '.png'), surfaceCanvas(cv.words(), place, ID7 ? { w: 1920, h: 720 } : { w: 2880, h: 960 }, path.join(js, 'kit')).png());
     console.log('ok   ' + name);
 }
+// the Details tab: the page with its code, and the report's text beside the picture (tests/app/decode_qr.py reads
+// the code off the picture and compares)
+const details = require(path.join(js, 'details'));
+const CAT = { found: details.summary({ interfaces: { 'de.bmw.infotainment.misc.MDrive': { serviceId: '0xb51f', fields: {
+    controlDisplayMSystems: 's', statusMConfigurationMDrive: { getter: 24, notifier: '0x8018', setter: 41 }, statusMDriveTwo: { notifier: '0x8001' },
+    dataDisplayGearbox: 's' }, methods: {} } } }) };
+const REPORTS = ID7 ? {
+    'id7-details': { hu: 'ID7', app: '0.3.0', os: '4.14.98', st: { version: 'app', direct: true, link: 'up', setup: 2, setupSource: 'state', messages: 3, profile: {},
+        recent: [{ at: Date.UTC(2026, 11, 8, 15, 2, 11), text: '{"controlDisplayASRMode":"SIGNAL_UNBEFUELLT","controlDisplayDrivingMode":2,"controlDisplayEngineMode":"SPORT_PLUS","controlDisplayCID":"M2_AKTIV"}' }] },
+        catalog: CAT, messages: [{ at: Date.UTC(2026, 11, 8, 15, 2, 11), text: '{"controlDisplayASRMode":"SIGNAL_UNBEFUELLT","controlDisplayDrivingMode":2,"controlDisplayEngineMode":"SPORT_PLUS","controlDisplayCID":"M2_AKTIV"}' }] },
+} : {
+    'id8-details': { hu: 'ID8', app: '0.3.0', os: '5.4.161', st: Object.assign({}, base, { version: '0.2.0', setup: 1, frames: { 8018: '0101', 8001: '0001' },
+        profile: { m1: true, m2: true, off: true, untested: true, errors: [] }, last: { setup: 'm1', ok: true, text: 'M1 is on', at: 1 } }),
+        catalog: CAT, events: ['2026-12-08T15:02:11.120Z 0x8018 00 -> 01', '2026-12-08T15:02:11.110Z 0x8001 0000 -> 0101'] },
+};
+for (const name of Object.keys(REPORTS)) {
+    const r = details.report(REPORTS[name]);
+    const screen = makeScreen({ theme: () => themes.theme(), ask: () => {}, touch: () => {}, refresh: () => {}, record: () => {} });
+    const cv = new Recorder(W, H);
+    cv.own = true; cv.extra = Math.floor(place.h / place.scale - H - place.oy / place.scale); cv.place = place;
+    cv.clear(themes.theme().bg);
+    screen.details(cv, { lines: r.lines, text: r.text, loading: false, recording: ID7 ? null : true });
+    assert.ok(cv.targets.some((t) => t.key === 'btn-refresh'), name + ': Refresh can be tapped');
+    assert.strictEqual(cv.targets.some((t) => t.key === 'btn-record'), !ID7, name + ': Record only on iDrive 8');
+    fs.writeFileSync(path.join(out, name + '.png'), surfaceCanvas(cv.words(), place, ID7 ? { w: 1920, h: 720 } : { w: 2880, h: 960 }, path.join(js, 'kit')).png());
+    fs.writeFileSync(path.join(out, name + '.txt'), r.text);
+    console.log('ok   ' + name + ' (' + Buffer.byteLength(r.text) + ' bytes in the code)');
+}
 console.log('preview: all ok -> ' + out);

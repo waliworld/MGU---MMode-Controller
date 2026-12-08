@@ -22,6 +22,18 @@ M1 / M2 from the iDrive 7 or 8 screen, for M cars whose steering wheel buttons a
 The page always shows what the car reports, never what was asked for: a command the car ignores reads as
 "sent, but the car did not report M1".
 
+## Details for support (no computer needed)
+
+Both apps have a **Details** tab: what the app knows about this car as text and as a QR code. Scan the code with a
+phone camera (or take a photo of the page) and paste the text into a chat with Claude to build on it.
+
+It shows the link to the car, the M setup and where it came from, the last request and its result, the M setup
+frames (iDrive 8) or the car's last M Setup messages (iDrive 7), and what the head unit's interface catalog lists
+for M Drive: which fields can be written and which methods exist. That last part decides whether M1 / M2 can be
+sent from the head unit. **Refresh** reads the catalog again; on iDrive 8 **Record M buttons** turns the service's
+recording on, and the changes it records appear on the page. The text is cut to 640 bytes so it fits one code;
+the page says when lines were left out. Line keys are listed at the top of `apps/tbw_mdrive/details.js`.
+
 ## iDrive 7
 
 The service cannot run on iDrive 7: it speaks through IterioDev's `hmictl`, which exists for iDrive 8 only. So the

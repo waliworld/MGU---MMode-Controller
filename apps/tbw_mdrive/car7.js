@@ -52,7 +52,8 @@ function next(setup, p) {
 
 function create(signals, log, dataDir) {
     const st = { version: 'app', direct: true, link: 'starting', linkDetail: '', setup: null, setupSource: null, setupAt: 0,
-        profile: { m1: false, m2: false, off: false, note: '', errors: [], missing: true }, busy: null, last: null, messages: 0 };
+        profile: { m1: false, m2: false, off: false, note: '', errors: [], missing: true }, busy: null, last: null, messages: 0,
+        recent: [] };       // the last messages, newest first: { at, text } (the Details page)
     const listeners = [];
     const changed = () => listeners.forEach((fn) => { try { fn(); } catch (e) { log.warn('listener: ' + e); } });
     let sub = null;
@@ -70,6 +71,8 @@ function create(signals, log, dataDir) {
         let text;
         try { text = JSON.stringify(msg); } catch (e) { text = String(msg); }
         st.messages++;
+        st.recent.unshift({ at: Date.now(), text: text });
+        st.recent.length = Math.min(st.recent.length, 5);
         log.info('M Setup message: ' + text);
         keep(text);
         const p = panelOf(msg);
