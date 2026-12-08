@@ -29,6 +29,8 @@
  *   node mdrived.js            the service
  *   node mdrived.js --test     the self-check (no car needed)
  *   node mdrived.js status     what the running service says (over CTL), for SSH
+ *   node mdrived.js catalog    what the head unit's interface catalog says about M Drive: which fields can be
+ *                              written and which methods exist. Reads a file, sends nothing. Saved to CATALOG_OUT.
  */
 const fs = require('fs');
 const net = require('net');
@@ -41,7 +43,9 @@ const EVENTS = path.join(DATA_DIR, 'events.log');
 const CTL = process.env.TBW_MDRIVE_CTL || '/run/tbw-mdrive/ctl.sock';
 const HMICTL_PATHS = (process.env.TBW_HMICTL ? [process.env.TBW_HMICTL] : [])
     .concat(['/var/opt/iteriodev-overlays/current/hmictl', '/var/opt/iteriodev-comfort/current/hmictl']);
-const VERSION = '0.1.0';
+const CATALOG = process.env.TBW_MDRIVE_CATALOG || '/etc/oap/someip/someip-interfaces.json';
+const CATALOG_OUT = path.join(DATA_DIR, 'mdrive-catalog.json');
+const VERSION = '0.1.1';
 
 // The head unit's MDrive service and what it notifies (ids as the iDrive 8 HMI uses them; seen on G8x cars):
 //   0x8018 statusMConfigurationMDrive, byte 0: 0 no M setup, 1 M1, 2 M2, 3 not filled in. A state.
@@ -339,6 +343,58 @@ function service() {
     process.on('SIGINT', stop);
 }
 
+/* ---------------- the head unit's interface catalog (pure; --test) ---------------- */
+/** A catalog list, keyed by name or an array of { name }: -> [[name, entry]]. */
+function entries(v) {
+    if (Array.isArray(v)) return v.map((e, i) => [String(e && (e.name || e.id) || i), e]);
+    if (v && typeof v === 'object') return Object.keys(v).map((k) => [k, v[k]]);
+    return [];
+}
+/** r getter, s notifier, w setter, however the catalog spells it. */
+function accessOf(f) {
+    if (typeof f === 'string') return f;
+    if (!f || typeof f !== 'object') return '';
+    if (typeof f.access === 'string') return f.access;
+    if (typeof f.flags === 'string') return f.flags;
+    const has = (k) => f[k] !== undefined && f[k] !== null && f[k] !== false;
+    return (has('getter') || has('get') ? 'r' : '') + (has('notifier') || has('notify') || has('event') ? 's' : '') + (has('setter') || has('set') ? 'w' : '');
+}
+/**
+ * What the catalog says about M Drive: [{ name, serviceId, fields: [{ name, access }], writable: [names],
+ * methods: [names], events: [names], raw }]. An interface counts when its name says MDrive or its service is 0xB51F.
+ */
+function catalogOf(json) {
+    const list = entries(json && (json.interfaces || json.services) || json);
+    return list.filter((e) => {
+        const v = e[1] || {};
+        const id = num(v.serviceId !== undefined ? v.serviceId : v.service_id !== undefined ? v.service_id : v.id);
+        return /m[_-]?drive/i.test(e[0]) || /m[_-]?drive/i.test(String(v.name || '')) || id === MDRIVE;
+    }).map((e) => {
+        const v = e[1] || {};
+        const fields = entries(v.fields || v.attributes).map((f) => ({ name: f[0], access: accessOf(f[1]) }));
+        return { name: e[0], serviceId: v.serviceId !== undefined ? v.serviceId : v.service_id !== undefined ? v.service_id : v.id,
+            fields, writable: fields.filter((f) => /w/.test(f.access)).map((f) => f.name),
+            methods: entries(v.methods).map((m) => m[0]), events: entries(v.events || v.broadcasts).map((m) => m[0]), raw: v };
+    });
+}
+/** `node mdrived.js catalog`: print it and keep it in CATALOG_OUT. Reads only. */
+function catalogCli() {
+    let json;
+    try { json = JSON.parse(fs.readFileSync(CATALOG, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { console.error('Cannot read ' + CATALOG + ': ' + e.message); process.exit(1); }
+    const found = catalogOf(json);
+    if (!found.length) { console.log('No M Drive interface in ' + CATALOG + ' (top-level keys: ' + Object.keys(json).slice(0, 12).join(', ') + ')'); process.exit(2); }
+    found.forEach((i) => {
+        console.log(i.name + (i.serviceId !== undefined ? '  (service ' + i.serviceId + ')' : ''));
+        i.fields.forEach((f) => console.log('  field   ' + f.name + '  [' + (f.access || '?') + ']'));
+        i.methods.forEach((m) => console.log('  method  ' + m));
+        i.events.forEach((m) => console.log('  event   ' + m));
+        console.log(i.writable.length || i.methods.length
+            ? '  -> the head unit can write ' + (i.writable.join(', ') || 'no field') + ' and call ' + (i.methods.join(', ') || 'no method') + '. NOT a tested command: send this output before trying anything.'
+            : '  -> nothing here can be written or called: this interface only reports.');
+    });
+    try { fs.writeFileSync(CATALOG_OUT, JSON.stringify(found, null, 1)); console.log('Saved: ' + CATALOG_OUT); } catch (e) { console.log('Not saved (' + e.message + '): copy the lines above.'); }
+}
+
 /* ---------------- status over SSH ---------------- */
 function cli(op) {
     const c = net.connect(CTL);
@@ -385,6 +441,15 @@ function test() {
     assert.deepStrictEqual(['00000000000502', '00000000000a02', ''].map(carOff), [true, false, false]);
     // the discovery subscription leaves out what the core one has
     assert.ok(SUB_WIDE.indexOf('0x8018') < 0 && SUB_WIDE.indexOf('0x8002') > 0 && SUB_WIDE.indexOf('0x8030') > 0);
+    // the interface catalog: object or array lists, flags as a string or as getter / notifier / setter
+    const cat = catalogOf({ interfaces: {
+        'de.bmw.infotainment.misc.MDrive': { serviceId: '0xb51f', fields: { controlDisplayMSystems: 's', statusMDriveTwo: { getter: 1, notifier: 0x8001, setter: 30 } }, methods: { requestSetup: {} } },
+        'de.bmw.infotainment.vehicle.Vehicle2': { fields: { statusCarSpeed2: 'rs' } } } });
+    assert.strictEqual(cat.length, 1);
+    assert.deepStrictEqual([cat[0].writable, cat[0].methods, cat[0].fields.map((f) => f.access)], [['statusMDriveTwo'], ['requestSetup'], ['s', 'rsw']]);
+    const arr = catalogOf([{ name: 'x.Other', id: 0xb51f, attributes: [{ name: 'a', access: 'rs' }] }, { name: 'y.Z', id: 1 }]);
+    assert.deepStrictEqual([arr.length, arr[0].writable, arr[0].fields[0].name], [1, [], 'a']);
+    assert.deepStrictEqual(catalogOf({}), []);
     console.log('mdrived: all ok');
 }
 
@@ -392,6 +457,7 @@ if (require.main === module) {
     const a = process.argv[2];
     if (a === '--test') test();
     else if (a === 'status' || a === 'reload') cli(a);
+    else if (a === 'catalog') catalogCli();
     else service();
 }
-module.exports = { callOf, parseProfile, setupOf, carOff, SUB_CORE, SUB_WIDE };
+module.exports = { callOf, parseProfile, setupOf, carOff, catalogOf, SUB_CORE, SUB_WIDE };

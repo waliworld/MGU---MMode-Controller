@@ -50,7 +50,18 @@ the gearbox's Drivelogic and the M Mode have their own buttons on the console an
 What MGU Styles has learned about the M setup messages on iDrive 7, and what is still unknown, is in
 [docs/MGU-STYLES-M-BUTTON-NOTES.md](docs/MGU-STYLES-M-BUTTON-NOTES.md).
 
-Do this on a car with **working** M buttons first (parked, engine running, wheels on the ground, nobody near it).
+Start by reading what the head unit itself lists for M Drive. This reads one file and sends nothing to the car:
+
+```sh
+node /var/opt/tbw-mdrive-d/current/mdrived.js catalog
+```
+
+It prints every M Drive field with its access (`r` read, `s` notify, `w` write) and every method, and saves the full
+entry to `/var/opt/tbw-mdrive/mdrive-catalog.json`. A `w` field or a method is a candidate for the command; if there
+is none, the head unit cannot ask for an M setup through this service. The catalog's layout on iDrive 8 has not
+been seen yet, so the command also says when it finds nothing and which top-level keys the file has.
+
+Then, on a car with **working** M buttons (parked, engine running, wheels on the ground, nobody near it):
 
 1. Record what the service tells the head unit. Over SSH as root:
    ```sh
