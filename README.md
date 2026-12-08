@@ -1,6 +1,6 @@
 # TBW M Setup (BETA)
 
-M1 / M2 from the iDrive 8 screen, for M cars whose steering wheel buttons are damaged. An app for the
+M1 / M2 from the iDrive 7 or 8 screen, for M cars whose steering wheel buttons are damaged. An app for the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store) by Waliworld.
 
 ![The page](docs/screen.png)
@@ -14,11 +14,41 @@ M1 / M2 from the iDrive 8 screen, for M cars whose steering wheel buttons are da
 
 | Part | Id | What it does |
 |---|---|---|
-| App | `tbw_mdrive` | One page: the M setup the car reports (none / M1 / M2) and three buttons, M1, M2, Off. A button is pressed twice (the second press within 5 s confirms). Drawn through `mgu-render`. iDrive 8 only. |
-| Service | `tbw-mdrive-d` | Root tool. Reads the car's M setup, sends this car's command when the app asks, then waits 4 s for the car to report the setup and says whether it did. |
+| App, iDrive 8 | `tbw_mdrive8` | One page: the M setup the car reports (none / M1 / M2) and three buttons, M1, M2, Off. A button is pressed twice (the second press within 5 s confirms). Drawn through `mgu-render`. |
+| Service, iDrive 8 | `tbw-mdrive-d` | Root tool. Reads the car's M setup, sends this car's command when the app asks, then waits 4 s for the car to report the setup and says whether it did. |
+| App, iDrive 7 | `tbw_mdrive` | The same page, reading the car itself through BMW's app framework (no service, no root). It shows the M setup once the car has changed it, and keeps every M Setup message the car sends. **Its buttons are off: nothing can be sent on iDrive 7 yet.** |
+| PC tool | `pc/` | A window for a laptop that runs the checks and the send test over SSH. |
 
 The page always shows what the car reports, never what was asked for: a command the car ignores reads as
 "sent, but the car did not report M1".
+
+## Details for support (no computer needed)
+
+Both apps have a **Details** tab: what the app knows about this car as text and as a QR code. Scan the code with a
+phone camera (or take a photo of the page) and paste the text into a chat with Claude to build on it.
+
+It shows the link to the car, the M setup and where it came from, the last request and its result, the M setup
+frames (iDrive 8) or the car's last M Setup messages (iDrive 7), and what the head unit's interface catalog lists
+for M Drive: which fields can be written and which methods exist. That last part decides whether M1 / M2 can be
+sent from the head unit. **Refresh** reads the catalog again; on iDrive 8 **Record M buttons** turns the service's
+recording on, and the changes it records appear on the page. The text is cut to 640 bytes so it fits one code;
+the page says when lines were left out. Line keys are listed at the top of `apps/tbw_mdrive/details.js`.
+
+## iDrive 7
+
+The service cannot run on iDrive 7: it speaks through IterioDev's `hmictl`, which exists for iDrive 8 only. So the
+iDrive 7 app reads `de.bmw.infotainment.misc.MDrive` / `controlDisplayMSystems` itself (the message MGU Styles reads
+on a G80 M3). What it does with it is **not car-tested**:
+
+- The car sends that message only when an M setup changes, so the page says "waiting" until then.
+- M1 / M2 is read from the M button action in it (`M1_AKTIV`, `M1_NICHT_AKTIV`, `M2_AKTIV`, `M2_NICHT_AKTIV`), a
+  fact from a G82's frames that nobody has confirmed on iDrive 7. Every message is kept whole in the app's data
+  folder (`mdrive-messages.log`; the PC tool's "iDrive 7 messages" fetches it) so the first car settles it.
+- Sending needs a setter or a method in the unit's interface catalog (the PC tool's "Scan car"). Until one is
+  found the buttons stay off.
+
+The Store leaves an interface out of the app when an iDrive 7 unit does not have it, so the app installs on a car
+without M Drive and says the car has no M Drive service.
 
 ## Why not a CAN frame
 
@@ -45,9 +75,42 @@ the gearbox's Drivelogic and the M Mode have their own buttons on the console an
    it is not in this repository and not redistributed.
 3. Add this repository as a source and pick **Releases**; install **M Setup**. Restart the head unit.
 
+## From a laptop (Windows)
+
+`pc/` is a small window that does the steps below over SSH, so nobody types commands: test the connection, scan
+the car, show / save / remove a test command, ask for M1 / M2 / Off, and save a report folder. It needs Python 3
+and the OpenSSH client; `tools/release.sh` packs it as `dist/TBW-MSetup-PC.zip` (unzip, double-click `run.bat`).
+Its **Scan car** works without the service installed and on iDrive 7. See `pc/README.txt`.
+
 ## Finding the command
 
-Do this on a car with **working** M buttons first (parked, engine running, wheels on the ground, nobody near it).
+What MGU Styles has learned about the M setup messages on iDrive 7, and what is still unknown, is in
+[docs/MGU-STYLES-M-BUTTON-NOTES.md](docs/MGU-STYLES-M-BUTTON-NOTES.md).
+
+Start by reading what the head unit itself lists for M Drive. This reads one file and sends nothing to the car:
+
+```sh
+node /var/opt/tbw-mdrive-d/current/mdrived.js catalog
+```
+
+It prints every M Drive field with its access (`r` read, `s` notify, `w` write) and every method, and saves the full
+entry to `/var/opt/tbw-mdrive/mdrive-catalog.json`. A `w` field or a method is a candidate for the command; if there
+is none, the head unit cannot ask for an M setup through this service. The catalog's layout on iDrive 8 has not
+been seen yet, so the command also says when it finds nothing and which top-level keys the file has.
+
+If the catalog shows a setter on the M setup state, the service can build a test profile from it:
+
+```sh
+node /var/opt/tbw-mdrive-d/current/mdrived.js propose            # shows it
+node /var/opt/tbw-mdrive-d/current/mdrived.js propose --write    # saves it as this car's profile
+```
+
+A test profile is marked `"untested": true`: the service sends it only while the car stands, and the page says so.
+Try it parked, in P, with nobody near the car, then press M1 on the page. `rm /var/opt/tbw-mdrive/profile.json`
+undoes it. What the public sources say about sending, the control units behind the buttons and iDrive 7 is in
+[docs/SENDING-FINDINGS.md](docs/SENDING-FINDINGS.md).
+
+Then, on a car with **working** M buttons (parked, engine running, wheels on the ground, nobody near it):
 
 1. Record what the service tells the head unit. Over SSH as root:
    ```sh

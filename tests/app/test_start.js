@@ -8,7 +8,7 @@ const path = require('path');
 const root = path.join(__dirname, '..', '..');
 for (const s of ['stack-strings', 'stack-objects', 'visible-first']) {
     const env = Object.assign({}, process.env, { TBW_MDRIVE_CTL: '/nonexistent/ctl.sock' });
-    const out = cp.execFileSync(process.execPath, [path.join(root, 'kit', 'tools', 'mgu8_harness.js'), path.join(root, 'dist', 'tbw_mdrive'), s], { encoding: 'utf8', timeout: 30000, env: env });
+    const out = cp.execFileSync(process.execPath, [path.join(root, 'kit', 'tools', 'mgu8_harness.js'), path.join(root, 'dist', 'tbw_mdrive8'), s], { encoding: 'utf8', timeout: 30000, env: env });
     const r = JSON.parse(out.trim().split('\n').pop());
     assert.strictEqual(r.shows[r.shows.length - 1], 1, s + ': shown\n' + r.log.join('\n'));
     assert.ok(r.frames >= 2, s + ': frames ' + r.frames);
