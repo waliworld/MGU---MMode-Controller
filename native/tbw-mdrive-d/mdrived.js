@@ -29,6 +29,8 @@
  *   node mdrived.js            the service
  *   node mdrived.js --test     the self-check (no car needed)
  *   node mdrived.js status     what the running service says (over CTL), for SSH
+ *   node mdrived.js propose    a test profile for this car, from that catalog and the car's last M setup frame;
+ *                              --write saves it. A profile marked "untested" is sent only while the car stands.
  *   node mdrived.js catalog    what the head unit's interface catalog says about M Drive: which fields can be
  *                              written and which methods exist. Reads a file, sends nothing. Saved to CATALOG_OUT.
  */
@@ -45,7 +47,7 @@ const HMICTL_PATHS = (process.env.TBW_HMICTL ? [process.env.TBW_HMICTL] : [])
     .concat(['/var/opt/iteriodev-overlays/current/hmictl', '/var/opt/iteriodev-comfort/current/hmictl']);
 const CATALOG = process.env.TBW_MDRIVE_CATALOG || '/etc/oap/someip/someip-interfaces.json';
 const CATALOG_OUT = path.join(DATA_DIR, 'mdrive-catalog.json');
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 
 // The head unit's MDrive service and what it notifies (ids as the iDrive 8 HMI uses them; seen on G8x cars):
 //   0x8018 statusMConfigurationMDrive, byte 0: 0 no M setup, 1 M1, 2 M2, 3 not filled in. A state.
@@ -60,6 +62,9 @@ const SUB_WIDE = 'sub 0xb51f 1 1 1 ' + range(0x8002, 0x8030).filter((e) => e !==
 // functions / residing; 10 driving)
 const VCOND = 0x1531, EV_VCOND = 0x8002, SUB_VCOND = 'sub 0x1531 1 1 2 0x8002';
 
+// the car's speed, for profiles marked "untested": Vehicle2 0xB519, notifier 0x8008 / getter 8, first two bytes
+// big-endian in 1/64 km/h, ffff not filled in (as IterioDev's Comfort tool reads it)
+const SUB_SPEED = 'sub 0xb519 1 1 1 0x8008', GET_SPEED = 'call 0xb519 1 8 1', SPEED_FRESH_MS = 3000, STAND_RAW = 64;
 const CONFIRM_MS = 4000;        // how long the car has to report the setup after a command
 const LEGACY_PULSE_MS = 1000;   // 0x8001 frames closer than this are one button action
 const SETUPS = { m1: 1, m2: 2, off: 0 };
@@ -97,6 +102,8 @@ function parseProfile(text) {
     try { p = JSON.parse(text); } catch (e) { out.errors.push('profile.json is not JSON: ' + e.message); return out; }
     if (!p || typeof p !== 'object' || p.version !== 1) { out.errors.push('profile.json: "version": 1 expected'); return out; }
     if (typeof p.note === 'string') out.note = p.note.slice(0, 120);
+    // "untested": true - commands nobody has seen work on this car: sent only while the car stands
+    if (p.untested === true) out.untested = true;
     const cmds = p.commands && typeof p.commands === 'object' ? p.commands : {};
     Object.keys(SETUPS).forEach((k) => {
         if (cmds[k] === undefined) return;
@@ -151,12 +158,20 @@ function service() {
     const m = { state: false, legacy: 0 };
     const st = {
         version: VERSION, link: 'starting', linkDetail: '', setup: null, setupSource: null, setupAt: 0,
+        frames: {},                  // the last payload of the M setup notifications ('8018', '8001'): `propose` builds on them
         profile: { m1: false, m2: false, off: false, note: '', errors: [], missing: true }, discovery: false, busy: null, last: null,
     };
     let profile = { commands: {}, note: '', errors: [], missing: true };
     const clients = [];
     const waiters = [];              // activations waiting for the car's report: { want, done }
     const lastHex = {};              // discovery: event -> its last payload
+    const car = { speed: null, speedAt: 0 };
+    /** the car stands: a speed reading under 3 s old and under 1 km/h. No fresh reading: not standing. */
+    const standing = () => car.speedAt > 0 && Date.now() - car.speedAt < SPEED_FRESH_MS && car.speed < STAND_RAW;
+    function speed(hex) {
+        const v = parseInt((hex || '').slice(0, 4), 16);
+        if (v >= 0 && v !== 0xffff) { car.speed = v; car.speedAt = Date.now(); }
+    }
     const recent = [];               // discovery: the last 60 changes, for the app
 
     const publicState = () => JSON.stringify({ type: 'status', status: st }) + '\n';
@@ -165,7 +180,7 @@ function service() {
     function reloadProfile() {
         profile = loadProfile(PROFILE);
         st.profile = { m1: !!profile.commands.m1, m2: !!profile.commands.m2, off: !!profile.commands.off,
-            note: profile.note, errors: profile.errors, missing: !!profile.missing };
+            note: profile.note, errors: profile.errors, missing: !!profile.missing, untested: !!profile.untested };
         log('profile: ' + (profile.missing ? 'none (' + PROFILE + ')' : NAMES.filter((k) => profile.commands[k]).join(', ') || 'no commands')
             + (profile.errors.length ? ' - ' + profile.errors.join('; ') : ''));
     }
@@ -228,7 +243,7 @@ function service() {
             if (/^ok\b/.test(r)) setLink('up'); else setLink('no-service', r.replace(/^error\s*/, ''));
             if (!/^ok\b/.test(r) && !retry) retry = setTimeout(start, 15000);    // the car may still be starting
             return hmi(SUB_VCOND);
-        }).then(() => (st.discovery ? hmi(SUB_WIDE) : null)).then((r) => { if (r && !/^ok\b/.test(r)) log('discovery: ' + r); });
+        }).then(() => hmi(SUB_SPEED)).then(() => (st.discovery ? hmi(SUB_WIDE) : null)).then((r) => { if (r && !/^ok\b/.test(r)) log('discovery: ' + r); });
     }
 
     function setSetup(v, source) {
@@ -257,8 +272,10 @@ function service() {
     }
     function onEvent(line) {
         const w = line.split(' '), svc = parseInt(w[1], 16), ev = parseInt(w[2], 16), hex = w[3] || '';
+        if (svc === 0xb519 && ev === 0x8008) return speed(hex);
         if (svc === MDRIVE) {
             if (st.discovery) record(ev, hex);
+            if (ev === EV_SETUP || ev === EV_LEGACY) st.frames[ev.toString(16)] = hex;
             const s = setupOf(m, ev, hex, Date.now());
             if (s !== null) setSetup(s, m.state ? 'state' : 'buttons');
         } else if (svc === VCOND && ev === EV_VCOND && carOff(hex) && !m.state && m.legacy) {
@@ -276,6 +293,11 @@ function service() {
         if (!calls) return Promise.resolve({ ok: false, code: 'not-set-up', text: 'no command for ' + name.toUpperCase() + ' in this car\'s profile' });
         if (st.link !== 'up') return Promise.resolve({ ok: false, code: 'no-link', text: 'no link to the car (' + st.link + ')' });
         if (st.busy) return Promise.resolve({ ok: false, code: 'busy', text: 'another request is running' });
+        if (profile.untested && !standing()) {
+            const r = { ok: false, code: 'moving', text: 'test command: only while the car stands' + (car.speedAt ? '' : ' (no speed reading yet)') };
+            st.last = { setup: name, at: Date.now(), ok: false, code: r.code, text: r.text }; push();
+            return Promise.resolve(r);
+        }
         st.busy = name; push();
         let chain = Promise.resolve(null);
         calls.forEach((c) => {
@@ -336,6 +358,10 @@ function service() {
         c.write(publicState());
     });
     srv.listen(CTL, () => { try { fs.chmodSync(CTL, 0o666); } catch (e) { log('control socket: ' + e.message); } });
+    // the speed is also asked for while a test profile is loaded: its notifier may be quiet in a standing car
+    setInterval(() => {
+        if (profile.untested && st.link === 'up' && !queue.length) hmi(GET_SPEED).then((r) => { if (/^ok /.test(r)) speed(r.slice(3)); });
+    }, 1000);
     log('tbw-mdrive-d ' + VERSION + ', control socket ' + CTL);
     start();
     const stop = () => { try { if (child) child.kill(); } catch (e) { /* gone */ } try { fs.unlinkSync(CTL); } catch (e) { /* gone */ } process.exit(0); };
@@ -350,6 +376,13 @@ function entries(v) {
     if (v && typeof v === 'object') return Object.keys(v).map((k) => [k, v[k]]);
     return [];
 }
+/** a method / event id out of a catalog value: 30, "0x1e", { id }, { methodId } ... or NaN */
+function idOf(v) {
+    if (v && typeof v === 'object') v = [v.id, v.methodId, v.eventId, v.method, v.event, v.value].find((x) => x !== undefined && x !== null);
+    const n = typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) ? parseInt(v, 16) : typeof v === 'string' && /^\d+$/.test(v) ? parseInt(v, 10) : v;
+    return typeof n === 'number' && isFinite(n) ? n : NaN;
+}
+const pick = (f, keys) => { const k = keys.find((x) => f && typeof f === 'object' && f[x] !== undefined && f[x] !== null && f[x] !== false); return k ? idOf(f[k]) : NaN; };
 /** r getter, s notifier, w setter, however the catalog spells it. */
 function accessOf(f) {
     if (typeof f === 'string') return f;
@@ -371,8 +404,9 @@ function catalogOf(json) {
         return /m[_-]?drive/i.test(e[0]) || /m[_-]?drive/i.test(String(v.name || '')) || id === MDRIVE;
     }).map((e) => {
         const v = e[1] || {};
-        const fields = entries(v.fields || v.attributes).map((f) => ({ name: f[0], access: accessOf(f[1]) }));
-        return { name: e[0], serviceId: v.serviceId !== undefined ? v.serviceId : v.service_id !== undefined ? v.service_id : v.id,
+        const fields = entries(v.fields || v.attributes).map((f) => ({ name: f[0], access: accessOf(f[1]),
+            notifier: pick(f[1], ['notifier', 'notify', 'event', 'notifierId', 'eventId']), setter: pick(f[1], ['setter', 'set', 'setterId']) }));
+        return { name: e[0], major: pick(v, ['major', 'majorVersion', 'version']), serviceId: v.serviceId !== undefined ? v.serviceId : v.service_id !== undefined ? v.service_id : v.id,
             fields, writable: fields.filter((f) => /w/.test(f.access)).map((f) => f.name),
             methods: entries(v.methods).map((m) => m[0]), events: entries(v.events || v.broadcasts).map((m) => m[0]), raw: v };
     });
@@ -393,6 +427,48 @@ function catalogCli() {
             : '  -> nothing here can be written or called: this interface only reports.');
     });
     try { fs.writeFileSync(CATALOG_OUT, JSON.stringify(found, null, 1)); console.log('Saved: ' + CATALOG_OUT); } catch (e) { console.log('Not saved (' + e.message + '): copy the lines above.'); }
+}
+
+/**
+ * A test profile out of the catalog and the car's last M setup frame, or why there is none (pure; --test).
+ * Only the state field is proposed (notifier 0x8018: byte 0 = 0 none / 1 M1 / 2 M2): its setter with the frame the
+ * car last sent and byte 0 changed. The older button frames (0x8001) carry the whole configuration of the setup
+ * they apply, which only a recording from a car with working buttons gives: not proposed.
+ * found: catalogOf(); frames: the service's status.frames -> { profile } | { why }
+ */
+function proposalOf(found, frames) {
+    const state = (frames || {})[EV_SETUP.toString(16)];
+    let field = null, iface = null;
+    (found || []).forEach((i) => i.fields.forEach((f) => { if (!field && f.notifier === EV_SETUP) { field = f; iface = i; } }));
+    if (!field) return { why: 'the catalog shows no M Drive field with the notifier 0x8018 (the M setup state), or its ids are spelled in a way this tool does not read: send mdrive-catalog.json' };
+    if (!isInt(field.setter, 1, 0x7fff)) return { why: field.name + ' (0x8018) has no setter: the head unit is only told the M setup and cannot write it here' };
+    if (!state || !/^([0-9a-f]{2})+$/i.test(state)) return { why: field.name + ' has the setter ' + field.setter + ', but the car has not sent its M setup state yet (0x8018): nothing to build the request from' };
+    const major = isInt(iface.major, 0, 255) ? iface.major : 1;
+    const cmd = (b) => [{ svc: '0xb51f', inst: 1, method: field.setter, major: major, hex: ('0' + b + state.slice(2)).toLowerCase() }];
+    return { profile: { version: 1, untested: true, note: 'TEST: setter ' + field.setter + ' of ' + field.name + ', from the catalog',
+        commands: { m1: cmd(1), m2: cmd(2), off: cmd(0) } } };
+}
+/** `node mdrived.js propose [--write]`: print a test profile for this car; --write saves it (never over a profile). */
+function proposeCli(write) {
+    let json;
+    try { json = JSON.parse(fs.readFileSync(CATALOG, 'utf8').replace(/^\uFEFF/, '')); } catch (e) { console.error('Cannot read ' + CATALOG + ': ' + e.message); process.exit(1); }
+    const c = net.connect(CTL);
+    let buf = '';
+    c.on('error', (e) => { console.error('tbw-mdrive-d is not running: ' + e.message); process.exit(1); });
+    c.on('data', (d) => {
+        buf += d;
+        const n = buf.indexOf('\n');
+        if (n < 0) return;
+        c.destroy();
+        const p = proposalOf(catalogOf(json), JSON.parse(buf.slice(0, n)).status.frames);
+        if (!p.profile) { console.log('No test profile: ' + p.why + '.'); process.exit(2); }
+        console.log(JSON.stringify(p.profile, null, 2));
+        console.log('\nNOT TESTED. It writes the M setup state back to the car\'s M Drive service. The service sends it only while the car stands.');
+        if (!write) { console.log('To try it: node mdrived.js propose --write, then press M1 on the M Setup page (parked, in P, nobody near the car).'); return; }
+        if (fs.existsSync(PROFILE)) { console.log(PROFILE + ' exists: not overwritten. Move it away first.'); process.exit(3); }
+        fs.writeFileSync(PROFILE, JSON.stringify(p.profile, null, 2) + '\n', { mode: 0o600 });
+        console.log('Saved: ' + PROFILE + '. To undo: rm ' + PROFILE);
+    });
 }
 
 /* ---------------- status over SSH ---------------- */
@@ -450,6 +526,17 @@ function test() {
     const arr = catalogOf([{ name: 'x.Other', id: 0xb51f, attributes: [{ name: 'a', access: 'rs' }] }, { name: 'y.Z', id: 1 }]);
     assert.deepStrictEqual([arr.length, arr[0].writable, arr[0].fields[0].name], [1, [], 'a']);
     assert.deepStrictEqual(catalogOf({}), []);
+    // a test profile: the state field's setter with the car's last frame, byte 0 changed; never without a setter or a frame
+    const sp21 = catalogOf({ interfaces: { 'x.MDrive': { major: 1, fields: { statusMConfigurationMDrive: { notifier: '0x8018', getter: 24, setter: 41 }, statusMDriveTwo: { notifier: 0x8001 } } } } });
+    const prop = proposalOf(sp21, { 8018: '0201' });
+    assert.deepStrictEqual(prop.profile.commands.m1, [{ svc: '0xb51f', inst: 1, method: 41, major: 1, hex: '0101' }]);
+    assert.deepStrictEqual([prop.profile.commands.m2[0].hex, prop.profile.commands.off[0].hex, prop.profile.untested], ['0201', '0001', true]);
+    assert.strictEqual(parseProfile(JSON.stringify(prop.profile)).untested, true);
+    assert.deepStrictEqual(Object.keys(parseProfile(JSON.stringify(prop.profile)).commands), ['m1', 'm2', 'off']);
+    assert.ok(/not sent its M setup state/.test(proposalOf(sp21, {}).why));
+    assert.ok(/no setter/.test(proposalOf(catalogOf({ interfaces: { 'x.MDrive': { fields: { s: { notifier: 0x8018 } } } } }), { 8018: '00' }).why));
+    assert.ok(/no M Drive field/.test(proposalOf(cat, { 8018: '00' }).why));
+    assert.strictEqual(parseProfile('{"version":1,"untested":"yes","commands":{}}').untested, undefined);
     console.log('mdrived: all ok');
 }
 
@@ -458,6 +545,7 @@ if (require.main === module) {
     if (a === '--test') test();
     else if (a === 'status' || a === 'reload') cli(a);
     else if (a === 'catalog') catalogCli();
+    else if (a === 'propose') proposeCli(process.argv[3] === '--write');
     else service();
 }
-module.exports = { callOf, parseProfile, setupOf, carOff, catalogOf, SUB_CORE, SUB_WIDE };
+module.exports = { callOf, parseProfile, setupOf, carOff, catalogOf, proposalOf, SUB_CORE, SUB_WIDE };

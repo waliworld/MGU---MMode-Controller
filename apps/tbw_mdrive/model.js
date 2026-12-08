@@ -50,6 +50,7 @@ function view(conn, st) {
     else if (!p.m1 && !p.m2 && !p.off) {
         v.notice = { tone: 'warn', text: 'Not set up for this car yet: its profile has no activation command, so the buttons are off. The status above is live.' };
     } else if (p.errors && p.errors.length) v.notice = { tone: 'warn', text: 'Profile: ' + p.errors[0] };
+    else if (p.untested) v.notice = { tone: 'warn', text: 'Test profile: this command has not been seen to work on this car. It is sent only while the car stands.' };
     if (st.last && !st.busy) v.last = { ok: !!st.last.ok, text: (LABEL[st.last.setup] || '') + ': ' + st.last.text, at: st.last.at };
     return v;
 }

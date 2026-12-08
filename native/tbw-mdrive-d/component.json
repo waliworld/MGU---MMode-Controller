@@ -1,7 +1,7 @@
 {
   "id": "tbw-mdrive-d",
   "kind": "tool",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "title": "M Setup service",
   "description": "The service behind the M Setup app (TBW Performance): reads the M setup the car reports and asks the car for M1 / M2 / off with the command in this car's profile. Uses hmictl from IterioDev's Overlays tool (installed first).",
   "optional": true,

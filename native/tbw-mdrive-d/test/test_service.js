@@ -11,11 +11,11 @@ const path = require('path');
 const PROFILE = { version: 1, note: 'test car', commands: {
     m1: [{ svc: '0xb51f', method: 30, hex: '01' }], off: [{ svc: '0xb51f', method: 30, hex: '00', waitMs: 10 }] } };
 
-function run(car, profile, fn) {
+function run(car, profile, fn, extra) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tbwm-'));
     if (profile) fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(profile));
     const env = Object.assign({}, process.env, { TBW_MDRIVE_DATA: dir, TBW_MDRIVE_CTL: path.join(dir, 'ctl.sock'),
-        TBW_HMICTL: path.join(__dirname, 'fake_hmictl.js'), FAKE_CAR: car, FAKE_LOG: path.join(dir, 'hmictl.log') });
+        TBW_HMICTL: path.join(__dirname, 'fake_hmictl.js'), FAKE_CAR: car, FAKE_LOG: path.join(dir, 'hmictl.log') }, extra || {});
     const d = cp.spawn(process.execPath, [path.join(__dirname, '..', 'mdrived.js')], { env: env, stdio: 'ignore' });
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const client = () => new Promise((res, rej) => {
@@ -34,7 +34,7 @@ function run(car, profile, fn) {
         api.raw = (s) => c.write(s);
         api.close = () => c.destroy();
     });
-    return wait(400).then(client).then((c) => wait(300).then(() => fn(c, { dir: dir, wait: wait, sent: () => fs.readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n') }))
+    return wait(400).then(client).then((c) => wait(300).then(() => fn(c, { dir: dir, wait: wait, env: env, sent: () => fs.readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n') }))
         .then(() => c.close())).then(() => d.kill(), (e) => { d.kill(); throw e; });
 }
 
@@ -83,5 +83,37 @@ function run(car, profile, fn) {
         assert.ok(!t.sent().some((l) => /^call/.test(l)));
         console.log('ok   no profile: nothing sent');
     });
+    // a profile marked untested: sent only while the car stands (a fresh speed under 1 km/h)
+    const TEST = Object.assign({ untested: true }, PROFILE);
+    const mdrive = (t) => t.sent().filter((l) => /^call 0xb51f/.test(l));
+    await run('ok', TEST, async (c, t) => {
+        await t.wait(1300);
+        assert.strictEqual(c.status.profile.untested, true);
+        assert.strictEqual((await c.ask({ op: 'activate', setup: 'm1' })).code, 'moving', 'no speed reading: not standing');
+        assert.strictEqual(mdrive(t).length, 0);
+    });
+    await run('ok', TEST, async (c, t) => {
+        await t.wait(1300);
+        assert.strictEqual((await c.ask({ op: 'activate', setup: 'm1' })).code, 'moving');
+        assert.strictEqual(mdrive(t).length, 0);
+    }, { FAKE_SPEED: '0400' });
+    await run('ok', TEST, async (c, t) => {
+        await t.wait(1300);
+        const r = await c.ask({ op: 'activate', setup: 'm1' });
+        assert.deepStrictEqual([r.ok, r.confirmed], [true, true], JSON.stringify(r));
+        assert.strictEqual(c.status.frames['8018'], '01');
+        console.log('ok   test profile: refused without a speed and at 16 km/h, sent standing');
+        // propose: from a catalog with a setter and the car's last frame; --write never over a profile
+        const cat = path.join(t.dir, 'cat.json');
+        fs.writeFileSync(cat, JSON.stringify({ interfaces: { 'de.bmw.x.MDrive': { fields: { statusMConfigurationMDrive: { notifier: '0x8018', setter: 41 } } } } }));
+        const cli = (a) => cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'mdrived.js')].concat(a), { env: Object.assign({}, t.env, { TBW_MDRIVE_CATALOG: cat }), encoding: 'utf8' });
+        const p = cli(['propose']);
+        assert.ok(/"method": 41/.test(p.stdout) && /"hex": "02"/.test(p.stdout) && /NOT TESTED/.test(p.stdout), p.stdout + p.stderr);
+        assert.strictEqual(cli(['propose', '--write']).status, 3, 'a profile is there: kept');
+        fs.writeFileSync(cat, JSON.stringify({ interfaces: { 'de.bmw.x.MDrive': { fields: { statusMConfigurationMDrive: { notifier: '0x8018' } } } } }));
+        const none = cli(['propose']);
+        assert.ok(none.status === 2 && /no setter/.test(none.stdout), none.stdout);
+        console.log('ok   propose: a test profile from the catalog; none without a setter; a profile is never overwritten');
+    }, { FAKE_SPEED: '0000' });
     console.log('service: all ok');
 })().catch((e) => { console.error(e); process.exit(1); });

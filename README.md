@@ -61,6 +61,18 @@ entry to `/var/opt/tbw-mdrive/mdrive-catalog.json`. A `w` field or a method is a
 is none, the head unit cannot ask for an M setup through this service. The catalog's layout on iDrive 8 has not
 been seen yet, so the command also says when it finds nothing and which top-level keys the file has.
 
+If the catalog shows a setter on the M setup state, the service can build a test profile from it:
+
+```sh
+node /var/opt/tbw-mdrive-d/current/mdrived.js propose            # shows it
+node /var/opt/tbw-mdrive-d/current/mdrived.js propose --write    # saves it as this car's profile
+```
+
+A test profile is marked `"untested": true`: the service sends it only while the car stands, and the page says so.
+Try it parked, in P, with nobody near the car, then press M1 on the page. `rm /var/opt/tbw-mdrive/profile.json`
+undoes it. What the public sources say about sending, the control units behind the buttons and iDrive 7 is in
+[docs/SENDING-FINDINGS.md](docs/SENDING-FINDINGS.md).
+
 Then, on a car with **working** M buttons (parked, engine running, wheels on the ground, nobody near it):
 
 1. Record what the service tells the head unit. Over SSH as root:
